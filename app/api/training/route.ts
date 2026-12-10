@@ -7,12 +7,20 @@ interface FreshUser extends Record<string, unknown> { kelompok: Level | null; pr
 interface Progress extends Record<string, unknown> { tingkat_awal: Level; tingkat_saat_ini: Level | null; selesai_latihan: number; posttest_diizinkan: number }
 interface LevelProgress extends Record<string, unknown> { tingkat: Level; jumlah_sesi: number; status: string }
 interface SessionRow extends Record<string, unknown> { id: number; tingkat: Level; nomor_sesi: number; status: string }
-interface TrainingQuestion extends Record<string, unknown> { id: number; pertanyaan: string; pilihan_a: string; pilihan_b: string; pilihan_c: string; pilihan_d: string; pilihan_e: string | null; jawaban_benar: string }
+interface TrainingQuestion extends Record<string, unknown> { id: number; pertanyaan: string; pilihan_a: string; pilihan_b: string; pilihan_c: string; pilihan_d: string; pilihan_e: string | null; jawaban_benar: string; jawaban_dipilih: string | null }
 interface IdRow extends Record<string, unknown> { id: number }
 interface CountRow extends Record<string, unknown> { total: string | number }
 
 async function loadQuestions(sessionId: number) {
-  return rows<TrainingQuestion[]>(`SELECT s.id,s.pertanyaan,s.pilihan_a,s.pilihan_b,s.pilihan_c,s.pilihan_d,s.pilihan_e,s.jawaban_benar FROM sesi_latihan_soal x JOIN soal s ON s.id=x.soal_id WHERE x.sesi_id=? ORDER BY x.urutan`, [sessionId]);
+  return rows<TrainingQuestion[]>(`SELECT s.id,s.pertanyaan,s.pilihan_a,s.pilihan_b,s.pilihan_c,s.pilihan_d,s.pilihan_e,s.jawaban_benar,x.jawaban_dipilih FROM sesi_latihan_soal x JOIN soal s ON s.id=x.soal_id WHERE x.sesi_id=? ORDER BY x.urutan`, [sessionId]);
+}
+
+function savedAnswers(questions: TrainingQuestion[]) {
+  return Object.fromEntries(questions.flatMap((question) => question.jawaban_dipilih && ["a", "b", "c", "d", "e"].includes(question.jawaban_dipilih) ? [[String(question.id), question.jawaban_dipilih]] : []));
+}
+
+function publicQuestions(questions: TrainingQuestion[]) {
+  return questions.map(({ jawaban_benar, jawaban_dipilih, ...question }) => question);
 }
 
 async function ensureProgress(userId: number, initialLevel: Level) {
@@ -58,27 +66,43 @@ export async function GET() {
   const levels = await rows<LevelProgress[]>("SELECT tingkat,jumlah_sesi,status FROM progres_latihan_tingkat WHERE user_id=? ORDER BY CASE tingkat WHEN 'rendah' THEN 1 WHEN 'sedang' THEN 2 ELSE 3 END", [auth.user.id]);
   const [session] = await rows<SessionRow[]>("SELECT id,tingkat,nomor_sesi,status FROM riwayat_sesi_latihan WHERE user_id=? AND status='aktif' ORDER BY id DESC LIMIT 1", [auth.user.id]);
   const questions = session ? await loadQuestions(session.id) : [];
-  return NextResponse.json({ progress, levels, session, questions: questions.map(({ jawaban_benar, ...question }) => question) });
+  return NextResponse.json({ progress, levels, session, questions: publicQuestions(questions), answers: savedAnswers(questions) });
 }
 
 export async function POST(request: Request) {
   const auth = await authorizeStudent();
   if ("error" in auth) return auth.error;
-  const body = await request.json().catch(() => null) as { action?: "start" | "submit"; sessionId?: number; answers?: Record<string, string> } | null;
+  const body = await request.json().catch(() => null) as { action?: "start" | "save" | "submit"; sessionId?: number; answers?: Record<string, string> } | null;
   if (body?.action === "start") {
     try {
       const session = await transaction((connection) => startSession(connection, auth.user.id));
       const questions = await loadQuestions(session.id);
-      return NextResponse.json({ session, questions: questions.map(({ jawaban_benar, ...question }) => question) });
+      return NextResponse.json({ session, questions: publicQuestions(questions), answers: savedAnswers(questions) });
     } catch (error) {
       return NextResponse.json({ error: error instanceof Error ? error.message : "Sesi belum dapat dimulai." }, { status: 409 });
     }
   }
-  if (body?.action !== "submit" || !body.sessionId) return NextResponse.json({ error: "Permintaan sesi tidak valid." }, { status: 400 });
+  if (!body?.sessionId || (body.action !== "save" && body.action !== "submit")) return NextResponse.json({ error: "Permintaan sesi tidak valid." }, { status: 400 });
 
   const questions = await loadQuestions(body.sessionId);
   if (!questions.length) return NextResponse.json({ error: "Soal sesi tidak ditemukan." }, { status: 404 });
   const answers = body.answers ?? {};
+  if (body.action === "save") {
+    try {
+      await transaction(async (connection) => {
+        const [session] = await connection.query<SessionRow>("SELECT id,tingkat,nomor_sesi,status FROM riwayat_sesi_latihan WHERE id=? AND user_id=? FOR UPDATE", [body.sessionId, auth.user.id]);
+        if (!session || session.status !== "aktif") throw new Error("Sesi sudah dinilai atau tidak valid.");
+        const questionIds = new Set(questions.map((question) => question.id));
+        for (const [questionId, picked] of Object.entries(answers)) {
+          const id = Number(questionId);
+          if (questionIds.has(id) && ["a", "b", "c", "d", "e"].includes(picked)) await connection.execute("UPDATE sesi_latihan_soal SET jawaban_dipilih=? WHERE sesi_id=? AND soal_id=?", [picked, session.id, id]);
+        }
+      });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Draf sesi gagal disimpan." }, { status: 409 });
+    }
+    return NextResponse.json({ ok: true });
+  }
   if (questions.some((question) => !["a", "b", "c", "d", "e"].includes(answers[String(question.id)]))) return NextResponse.json({ error: "Jawab seluruh soal sebelum mengumpulkan sesi." }, { status: 400 });
   const correct = questions.filter((question) => answers[String(question.id)] === question.jawaban_benar).length;
   const percentage = Math.round(correct / questions.length * 100);

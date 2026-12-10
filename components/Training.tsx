@@ -23,31 +23,55 @@ export function Training() {
   const [message, setMessage] = useState("Memuat progres latihan…");
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [autosave, setAutosave] = useState("");
+  const draftKey = session ? `fungsiverse-training-${session.id}-draft` : null;
 
   const load = useCallback(async () => {
     const response = await fetch("/api/training", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) { setMessage(data.error ?? "Latihan belum dapat dimuat."); return; }
-    setProgress(data.progress); setLevels(data.levels ?? []); setSession(data.session); setQuestions(data.questions ?? []); setAnswers({}); setMessage("");
+    const localDraftKey = data.session ? `fungsiverse-training-${data.session.id}-draft` : null;
+    const saved = localDraftKey ? localStorage.getItem(localDraftKey) : null;
+    let answers = data.answers ?? {};
+    try { if (saved) answers = { ...answers, ...JSON.parse(saved) }; } catch { if (localDraftKey) localStorage.removeItem(localDraftKey); }
+    setProgress(data.progress); setLevels(data.levels ?? []); setSession(data.session); setQuestions(data.questions ?? []); setAnswers(answers); setAutosave(data.session ? Object.keys(answers).length ? "Draf jawaban dipulihkan." : "Penyimpanan jawaban aktif." : ""); setMessage("");
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!session || !questions.length) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (draftKey) localStorage.setItem(draftKey, JSON.stringify(answers));
+      setAutosave("Menyimpan draf…");
+      void fetch("/api/training", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "save", sessionId: session.id, answers }) })
+        .then(async (response) => {
+          if (cancelled) return;
+          const data = response.ok ? null : await response.json().catch(() => ({}));
+          if (!cancelled) setAutosave(response.ok ? `Draf tersimpan ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}.` : data?.error ?? "Draf belum tersimpan. Periksa koneksi internet.");
+        })
+        .catch(() => { if (!cancelled) setAutosave("Draf belum tersimpan. Periksa koneksi internet."); });
+    }, 450);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [answers, draftKey, questions.length, session]);
 
   async function start() {
     setBusy(true); setMessage("");
     const response = await fetch("/api/training", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start" }) });
     const data = await response.json(); setBusy(false);
     if (!response.ok) { setMessage(data.error ?? "Sesi belum dapat dimulai."); return; }
-    setSession(data.session); setQuestions(data.questions); setAnswers({});
+    setSession(data.session); setQuestions(data.questions); setAnswers(data.answers ?? {}); setAutosave(Object.keys(data.answers ?? {}).length ? "Draf jawaban dipulihkan." : "Penyimpanan jawaban aktif.");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || busy) return;
     if (Object.keys(answers).length !== questions.length) { setMessage("Jawab seluruh soal sebelum mengumpulkan sesi."); return; }
-    setBusy(true); setMessage("");
+    setBusy(true); setMessage(""); setAutosave("Mengumpulkan jawaban…");
     const response = await fetch("/api/training", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", sessionId: session.id, answers }) });
     const data = await response.json(); setBusy(false);
     if (!response.ok) { setMessage(data.error ?? "Sesi gagal dinilai."); return; }
+    if (draftKey) localStorage.removeItem(draftKey);
     setResult(data); setSession(null); setQuestions([]); await load(); router.refresh();
   }
 
@@ -67,7 +91,7 @@ export function Training() {
     {progress?.selesai_latihan ? <section className="panel training-complete"><span className="eyebrow">Latihan selesai</span><h2>Post-test sudah terbuka</h2><p>Selesaikan evaluasi akhir untuk melihat perkembangan belajar Anda.</p><a className="btn-primary" href="/posttest">Lanjut ke post-test</a></section> : session ? <form onSubmit={submit}>
       <section className="session-heading"><div><span className="eyebrow">Tingkat {labels[session.tingkat]}</span><h2>Sesi {session.nomor_sesi} dari 10</h2></div><span>{questions.length} soal · Target 80%</span></section>
       {questions.map((question, index) => <article className="question-card" key={question.id}><span className="question-number">Soal {index + 1} dari {questions.length}</span><p className="question-text"><MathText>{question.pertanyaan}</MathText></p><div className="question-options">{(["a", "b", "c", "d", "e"] as const).map((key, optionIndex) => question[`pilihan_${key}`] ? <label className="question-option" key={key}><input type="radio" name={`q-${question.id}`} value={key} checked={answers[question.id] === key} onChange={() => setAnswers((value) => ({ ...value, [question.id]: key }))} /><span><strong>{String.fromCharCode(65 + optionIndex)}.</strong> <MathText>{question[`pilihan_${key}`] ?? ""}</MathText></span></label> : null)}</div></article>)}
-      <div className="sticky-submit"><span><strong>{Object.keys(answers).length}/{questions.length}</strong> soal dijawab</span><button className="btn-primary" disabled={busy} type="submit">{busy ? "Menilai…" : "Kumpulkan sesi"}</button></div>
+      <div className="sticky-submit"><span><strong>{Object.keys(answers).length}/{questions.length}</strong> soal dijawab<small className="autosave-label">{autosave}</small></span><button className="btn-primary" disabled={busy} type="submit">{busy ? "Menilai…" : "Kumpulkan sesi"}</button></div>
     </form> : <section className="panel session-launch"><span className="eyebrow">Siap berlatih?</span><h2>Tingkat {activeLevel ? labels[activeLevel] : "—"}</h2><p>Setiap sesi berisi 10 soal. Jawab seluruh soal sebelum dikumpulkan; progres baru berubah setelah sesi dinilai.</p><button className="btn-primary" type="button" disabled={busy} onClick={start}>{busy ? "Menyiapkan…" : `Mulai sesi ${(levels.find((item) => item.tingkat === activeLevel)?.jumlah_sesi ?? 0) + 1}`}</button></section>}
   </>;
 }
