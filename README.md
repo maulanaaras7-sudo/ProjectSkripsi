@@ -40,6 +40,7 @@ Salin `.env.example` menjadi `.env.local`, lalu isi:
 ```dotenv
 DATABASE_URL=postgresql://USER:PASSWORD@HOST-pooler.REGION.aws.neon.tech/neondb?sslmode=require
 AUTH_SECRET=secret-acak-minimal-32-karakter
+CRON_SECRET=secret-acak-minimal-32-karakter
 ```
 
 Jalankan:
@@ -55,9 +56,11 @@ Buka `http://localhost:3000`.
 
 1. Push folder ini ke repository Git.
 2. Import repository tersebut di Vercel. Jika berada dalam monorepo, pilih folder ini sebagai **Root Directory**.
-3. Tambahkan `DATABASE_URL` dan `AUTH_SECRET` ke **Settings > Environment Variables** untuk Production, Preview, dan Development.
+3. Tambahkan `DATABASE_URL`, `AUTH_SECRET`, dan `CRON_SECRET` (masing-masing secret minimal 32 karakter) ke **Settings > Environment Variables** untuk Production, Preview, dan Development.
 4. Gunakan pooled connection string Neon pada `DATABASE_URL`.
 5. Deploy. Vercel akan mengenali Next.js secara otomatis.
+
+Setelah deployment Production, Vercel Cron akan memanggil finalisasi evaluasi setiap menit. Jawaban yang telah tersimpan sebagai draf sebelum tenggat akan dinilai dan dikumpulkan oleh server, termasuk jika browser siswa sudah tertutup. Jangan membagikan `CRON_SECRET`.
 
 Neon juga dapat dibuat melalui Vercel Marketplace. Pastikan variable hasil integrasinya tersedia sebagai `DATABASE_URL`; adapter juga menerima `POSTGRES_URL` sebagai fallback.
 
