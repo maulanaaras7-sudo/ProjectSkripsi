@@ -8,6 +8,7 @@ export function ProfileForm({ initialName, initialEmail }: { initialName: string
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,11 +54,12 @@ export function ProfileForm({ initialName, initialEmail }: { initialName: string
       <div className="field"><label htmlFor="profile-name">Nama lengkap</label><input id="profile-name" name="nama" minLength={2} maxLength={100} required defaultValue={initialName} /></div>
       <div className="field"><label htmlFor="profile-email">Email</label><input id="profile-email" name="email" type="email" maxLength={100} required defaultValue={initialEmail} /></div>
     </div>
-    <div className="field"><label htmlFor="current-password">Kata sandi saat ini</label><input id="current-password" name="currentPassword" type="password" required autoComplete="current-password" /><small className="field-help">Diperlukan untuk mengonfirmasi perubahan profil.</small></div>
+    <div className="field"><label htmlFor="current-password">Kata sandi saat ini</label><input id="current-password" name="currentPassword" type={showPasswords ? "text" : "password"} required autoComplete="current-password" /><small className="field-help">Diperlukan untuk mengonfirmasi perubahan profil.</small></div>
     <div className="form-grid">
-      <div className="field"><label htmlFor="new-password">Kata sandi baru</label><input id="new-password" name="newPassword" type="password" minLength={6} autoComplete="new-password" /><small className="field-help">Kosongkan jika tidak ingin mengganti kata sandi.</small></div>
-      <div className="field"><label htmlFor="password-confirmation">Ulangi kata sandi baru</label><input id="password-confirmation" name="passwordConfirmation" type="password" minLength={6} autoComplete="new-password" /></div>
+      <div className="field"><label htmlFor="new-password">Kata sandi baru</label><input id="new-password" name="newPassword" type={showPasswords ? "text" : "password"} minLength={6} autoComplete="new-password" /><small className="field-help">Kosongkan jika tidak ingin mengganti kata sandi.</small></div>
+      <div className="field"><label htmlFor="password-confirmation">Ulangi kata sandi baru</label><input id="password-confirmation" name="passwordConfirmation" type={showPasswords ? "text" : "password"} minLength={6} autoComplete="new-password" /></div>
     </div>
+    <label className="password-visibility"><input checked={showPasswords} onChange={(event) => setShowPasswords(event.target.checked)} type="checkbox" /> Tampilkan kata sandi</label>
     <div className="hero-actions"><button className="btn-primary" disabled={saving} type="submit">{saving ? "Menyimpan…" : "Simpan profil"}</button></div>
   </form>;
 }
